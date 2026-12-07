@@ -2,6 +2,7 @@
 #include "canvas-dock.hpp"
 #include "sources-dock.hpp"
 #include <obs-module.h>
+#include <QAction>
 #include <QColorDialog>
 #include <QGuiApplication>
 #include <QMenu>
@@ -86,103 +87,90 @@ SourcesDock::SourcesDock(QWidget *parent) : QFrame(parent)
 
 	sourcesGroupLayout->addWidget(sourceList);
 
-	auto toolbar = new QToolBar();
-	toolbar->setContentsMargins(0, 0, 0, 0);
-	toolbar->setObjectName(QStringLiteral("sourcesToolbar"));
-	toolbar->setIconSize(QSize(16, 16));
-	toolbar->setFloatable(false);
-	auto a = toolbar->addAction(QIcon(QString::fromUtf8(":/res/images/plus.svg")),
-				    QString::fromUtf8(obs_frontend_get_locale_string("AddSource")), [this] {
-					    const auto menu = CanvasDock::CreateAddSourcePopupMenu(this);
-					    menu->exec(QCursor::pos());
-				    });
-	toolbar->widgetForAction(a)->setProperty("themeID", QVariant(QString::fromUtf8("addIconSmall")));
-	toolbar->widgetForAction(a)->setProperty("class", "icon-plus");
+	// no bottom toolbar: add/remove/filters/properties/order are in the context menu, reordering is drag and drop.
+	// The remove action stays on the list for its Delete/Backspace shortcut.
+	auto a = new QAction(QString::fromUtf8(obs_frontend_get_locale_string("RemoveSource")), this);
+	connect(a, &QAction::triggered, [this] {
+		auto scene_source = obs_weak_source_get_source(scene);
+		auto s = obs_scene_from_source(scene_source);
+		obs_source_release(scene_source);
+		std::vector<OBSSceneItem> items;
+		obs_scene_enum_items(s, CanvasDock::selected_items, &items);
+		if (!items.size()) {
+			return;
+		}
+		/* ------------------------------------- */
+		/* confirm action with user              */
 
-	a = toolbar->addAction(
-		QIcon(":/res/images/minus.svg"), QString::fromUtf8(obs_frontend_get_locale_string("RemoveSource")), [this] {
-			auto scene_source = obs_weak_source_get_source(scene);
-			auto s = obs_scene_from_source(scene_source);
-			obs_source_release(scene_source);
-			std::vector<OBSSceneItem> items;
-			obs_scene_enum_items(s, CanvasDock::selected_items, &items);
-			if (!items.size()) {
-				return;
-			}
-			/* ------------------------------------- */
-			/* confirm action with user              */
+		bool confirmed = false;
 
-			bool confirmed = false;
+		if (items.size() > 1) {
+			QString text = QString::fromUtf8(obs_frontend_get_locale_string("ConfirmRemove.TextMultiple"))
+					       .arg(QString::number(items.size()));
 
-			if (items.size() > 1) {
-				QString text = QString::fromUtf8(obs_frontend_get_locale_string("ConfirmRemove.TextMultiple"))
-						       .arg(QString::number(items.size()));
+			QMessageBox remove_items(this);
+			remove_items.setText(text);
+			QPushButton *Yes = remove_items.addButton(QString::fromUtf8(obs_frontend_get_locale_string("Yes")),
+								  QMessageBox::YesRole);
+			remove_items.setDefaultButton(Yes);
+			remove_items.addButton(QString::fromUtf8(obs_frontend_get_locale_string("No")),
+					       QMessageBox::NoRole);
+			remove_items.setIcon(QMessageBox::Question);
+			remove_items.setWindowTitle(
+				QString::fromUtf8(obs_frontend_get_locale_string("ConfirmRemove.Title")));
+			remove_items.exec();
 
-				QMessageBox remove_items(this);
-				remove_items.setText(text);
-				QPushButton *Yes = remove_items.addButton(QString::fromUtf8(obs_frontend_get_locale_string("Yes")),
-									  QMessageBox::YesRole);
-				remove_items.setDefaultButton(Yes);
-				remove_items.addButton(QString::fromUtf8(obs_frontend_get_locale_string("No")),
-						       QMessageBox::NoRole);
-				remove_items.setIcon(QMessageBox::Question);
-				remove_items.setWindowTitle(
+			confirmed = Yes == remove_items.clickedButton();
+		} else {
+			OBSSceneItem &item = items[0];
+			obs_source_t *source = obs_sceneitem_get_source(item);
+			if (source) {
+				const char *name = obs_source_get_name(source);
+
+				QString text = QString::fromUtf8(obs_frontend_get_locale_string("ConfirmRemove.Text"))
+						       .arg(QString::fromUtf8(name));
+
+				QMessageBox remove_source(this);
+				remove_source.setText(text);
+				QPushButton *Yes = remove_source.addButton(
+					QString::fromUtf8(obs_frontend_get_locale_string("Yes")), QMessageBox::YesRole);
+				remove_source.setDefaultButton(Yes);
+				remove_source.addButton(QString::fromUtf8(obs_frontend_get_locale_string("No")),
+							QMessageBox::NoRole);
+				remove_source.setIcon(QMessageBox::Question);
+				remove_source.setWindowTitle(
 					QString::fromUtf8(obs_frontend_get_locale_string("ConfirmRemove.Title")));
-				remove_items.exec();
-
-				confirmed = Yes == remove_items.clickedButton();
-			} else {
-				OBSSceneItem &item = items[0];
-				obs_source_t *source = obs_sceneitem_get_source(item);
-				if (source) {
-					const char *name = obs_source_get_name(source);
-
-					QString text = QString::fromUtf8(obs_frontend_get_locale_string("ConfirmRemove.Text"))
-							       .arg(QString::fromUtf8(name));
-
-					QMessageBox remove_source(this);
-					remove_source.setText(text);
-					QPushButton *Yes = remove_source.addButton(
-						QString::fromUtf8(obs_frontend_get_locale_string("Yes")), QMessageBox::YesRole);
-					remove_source.setDefaultButton(Yes);
-					remove_source.addButton(QString::fromUtf8(obs_frontend_get_locale_string("No")),
-								QMessageBox::NoRole);
-					remove_source.setIcon(QMessageBox::Question);
-					remove_source.setWindowTitle(
-						QString::fromUtf8(obs_frontend_get_locale_string("ConfirmRemove.Title")));
-					remove_source.exec();
-					confirmed = Yes == remove_source.clickedButton();
-				}
+				remove_source.exec();
+				confirmed = Yes == remove_source.clickedButton();
 			}
-			if (!confirmed) {
-				return;
-			}
+		}
+		if (!confirmed) {
+			return;
+		}
 
-			std::string undo_json = CanvasDock::backup_scene(s);
+		std::string undo_json = CanvasDock::backup_scene(s);
 
-			/* ----------------------------------------------- */
-			/* remove items                                    */
+		/* ----------------------------------------------- */
+		/* remove items                                    */
 
-			for (auto &item : items) {
-				obs_sceneitem_remove(item);
-			}
+		for (auto &item : items) {
+			obs_sceneitem_remove(item);
+		}
 
-			std::string redo_json = CanvasDock::backup_scene(s);
+		std::string redo_json = CanvasDock::backup_scene(s);
 
-			QString action_name;
-			if (items.size() > 1) {
-				action_name = QString::fromUtf8(obs_frontend_get_locale_string("Undo.Sources.Multi"))
-						      .arg(QString::number(items.size()));
-			} else {
-				QString str = QString::fromUtf8(obs_frontend_get_locale_string("Undo.Delete"));
-				action_name = str.arg(obs_source_get_name(obs_sceneitem_get_source(items[0])));
-			}
+		QString action_name;
+		if (items.size() > 1) {
+			action_name = QString::fromUtf8(obs_frontend_get_locale_string("Undo.Sources.Multi"))
+					      .arg(QString::number(items.size()));
+		} else {
+			QString str = QString::fromUtf8(obs_frontend_get_locale_string("Undo.Delete"));
+			action_name = str.arg(obs_source_get_name(obs_sceneitem_get_source(items[0])));
+		}
 
-			obs_frontend_add_undo_redo_action(action_name.toUtf8().constData(), CanvasDock::undo_redo_scene,
-							  CanvasDock::undo_redo_scene, undo_json.c_str(), redo_json.c_str(), false);
-		});
-	toolbar->widgetForAction(a)->setProperty("themeID", QVariant(QString::fromUtf8("removeIconSmall")));
-	toolbar->widgetForAction(a)->setProperty("class", "icon-minus");
+		obs_frontend_add_undo_redo_action(action_name.toUtf8().constData(), CanvasDock::undo_redo_scene,
+						  CanvasDock::undo_redo_scene, undo_json.c_str(), redo_json.c_str(), false);
+	});
 	a->setShortcutContext(Qt::WidgetWithChildrenShortcut);
 #ifdef __APPLE__
 	a->setShortcut({Qt::Key_Backspace});
@@ -190,74 +178,6 @@ SourcesDock::SourcesDock(QWidget *parent) : QFrame(parent)
 	a->setShortcut({Qt::Key_Delete});
 #endif
 	sourceList->addAction(a);
-	toolbar->addSeparator();
-	a = toolbar->addAction(QIcon(":/res/images/filter.svg"), QString::fromUtf8(obs_frontend_get_locale_string("SourceFilters")),
-			       [this] {
-				       auto item = GetCurrentSceneItem();
-				       auto source = obs_sceneitem_get_source(item);
-				       if (source) {
-					       obs_frontend_open_source_filters(source);
-				       }
-			       });
-	toolbar->widgetForAction(a)->setProperty("themeID", QVariant(QString::fromUtf8("filtersIcon")));
-	toolbar->widgetForAction(a)->setProperty("class", "icon-filter");
-
-	a = toolbar->addAction(QIcon(":/settings/images/settings/general.svg"),
-			       QString::fromUtf8(obs_frontend_get_locale_string("SourceProperties")), [this] {
-				       auto item = GetCurrentSceneItem();
-				       auto source = obs_sceneitem_get_source(item);
-				       if (source) {
-					       obs_frontend_open_source_properties(source);
-				       }
-			       });
-	toolbar->widgetForAction(a)->setProperty("themeID", QVariant(QString::fromUtf8("propertiesIconSmall")));
-	toolbar->widgetForAction(a)->setProperty("class", "icon-gear");
-
-	toolbar->addSeparator();
-	a = toolbar->addAction(
-		QIcon(":/res/images/up.svg"), QString::fromUtf8(obs_frontend_get_locale_string("MoveSourceUp")), [this] {
-			auto item = GetCurrentSceneItem();
-			if (!item) {
-				return;
-			}
-			auto scene = obs_sceneitem_get_scene(item);
-			if (!scene) {
-				return;
-			}
-			std::string undo_json = CanvasDock::backup_scene(scene);
-			obs_sceneitem_set_order(item, OBS_ORDER_MOVE_UP);
-			std::string redo_json = CanvasDock::backup_scene(scene);
-			auto undoName = QString::fromUtf8(obs_frontend_get_locale_string("Undo.MoveUp"))
-						.arg(QString::fromUtf8(obs_source_get_name(obs_sceneitem_get_source(item))),
-						     QString::fromUtf8(obs_source_get_name(obs_scene_get_source(scene))));
-			obs_frontend_add_undo_redo_action(undoName.toUtf8().constData(), CanvasDock::undo_redo_scene,
-							  CanvasDock::undo_redo_scene, undo_json.c_str(), redo_json.c_str(), false);
-		});
-	toolbar->widgetForAction(a)->setProperty("themeID", QVariant(QString::fromUtf8("upArrowIconSmall")));
-	toolbar->widgetForAction(a)->setProperty("class", "icon-up");
-	a = toolbar->addAction(
-		QIcon(":/res/images/down.svg"), QString::fromUtf8(obs_frontend_get_locale_string("MoveSourceDown")), [this] {
-			auto item = GetCurrentSceneItem();
-			if (!item) {
-				return;
-			}
-			auto scene = obs_sceneitem_get_scene(item);
-			if (!scene) {
-				return;
-			}
-			std::string undo_json = CanvasDock::backup_scene(scene);
-			obs_sceneitem_set_order(item, OBS_ORDER_MOVE_DOWN);
-			std::string redo_json = CanvasDock::backup_scene(scene);
-			auto undoName = QString::fromUtf8(obs_frontend_get_locale_string("Undo.MoveDown"))
-						.arg(QString::fromUtf8(obs_source_get_name(obs_sceneitem_get_source(item))),
-						     QString::fromUtf8(obs_source_get_name(obs_scene_get_source(scene))));
-			obs_frontend_add_undo_redo_action(undoName.toUtf8().constData(), CanvasDock::undo_redo_scene,
-							  CanvasDock::undo_redo_scene, undo_json.c_str(), redo_json.c_str(), false);
-		});
-	toolbar->widgetForAction(a)->setProperty("themeID", QVariant(QString::fromUtf8("downArrowIconSmall")));
-	toolbar->widgetForAction(a)->setProperty("class", "icon-down");
-
-	sourcesGroupLayout->addWidget(toolbar);
 }
 
 SourcesDock::~SourcesDock()
@@ -425,6 +345,20 @@ void SourcesDock::ShowSourcesContextMenu(obs_sceneitem_t *item)
 		colorMenu->addAction(colorWidgetAction);
 
 		CanvasDock::AddSceneItemMenuItems(&menu, item);
+
+		// were only reachable from the removed toolbar
+		menu.addSeparator();
+		OBSSource source = obs_sceneitem_get_source(item);
+		menu.addAction(QString::fromUtf8(obs_frontend_get_locale_string("Filters")), [source] {
+			if (source) {
+				obs_frontend_open_source_filters(source);
+			}
+		});
+		menu.addAction(QString::fromUtf8(obs_frontend_get_locale_string("Properties")), [source] {
+			if (source) {
+				obs_frontend_open_source_properties(source);
+			}
+		});
 	}
 	menu.exec(QCursor::pos());
 }

@@ -2468,6 +2468,22 @@ void CanvasDock::ChangeSceneIndex(bool relative, int offset, int invalidIdx)
 	obs_frontend_save();
 }
 
+void CanvasDock::MoveScene(int from, int to)
+{
+	if (from == to || from < 0 || to < 0 || from >= sceneList->count() || to >= sceneList->count()) {
+		return;
+	}
+	sceneList->blockSignals(true);
+	auto current = sceneList->currentItem();
+	auto item = sceneList->takeItem(from);
+	sceneList->insertItem(to, item);
+	if (current) {
+		sceneList->setCurrentItem(current);
+	}
+	sceneList->blockSignals(false);
+	obs_frontend_save();
+}
+
 QListWidget *CanvasDock::GetGlobalScenesList()
 {
 	auto p = parentWidget();

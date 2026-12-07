@@ -13,6 +13,7 @@ private:
 	QListWidget *sceneList;
 
 	void ChangeSceneIndex(bool relative, int offset, int invalidIdx);
+	void SyncSceneMove(int from, int to);
 	void SwitchToCanvas(obs_canvas_t *new_canvas);
 
 	void ShowScenesContextMenu(QListWidgetItem *widget_item);

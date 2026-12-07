@@ -5,6 +5,7 @@
 #include "transitions-dock.hpp"
 #include <obs-frontend-api.h>
 #include <obs-module.h>
+#include <QAction>
 #include <QApplication>
 #include <QDockWidget>
 #include <QFocusEvent>
@@ -38,6 +39,14 @@ ScenesDock::ScenesDock(QWidget *parent) : QFrame(parent)
 	sceneList->setFrameShadow(QFrame::Plain);
 	sceneList->setSelectionMode(QAbstractItemView::SingleSelection);
 	sceneList->setContextMenuPolicy(Qt::CustomContextMenu);
+	// drag to reorder, like the OBS scenes dock
+	sceneList->setDragDropMode(QAbstractItemView::InternalMove);
+	sceneList->setDefaultDropAction(Qt::MoveAction);
+	sceneList->setMovement(QListView::Static); // QListWidget only reorders the model for Static movement
+	connect(sceneList->model(), &QAbstractItemModel::rowsMoved,
+		[this](const QModelIndex &, int start, int, const QModelIndex &, int row) {
+			SyncSceneMove(start, row > start ? row - 1 : row);
+		});
 	connect(sceneList, &QListWidget::customContextMenuRequested,
 		[this](const QPoint &pos) { ShowScenesContextMenu(sceneList->itemAt(pos)); });
 
@@ -165,61 +174,16 @@ ScenesDock::ScenesDock(QWidget *parent) : QFrame(parent)
 
 	mainLayout->addWidget(sceneList, 1);
 
-	auto toolbar = new QToolBar();
-	toolbar->setObjectName(QStringLiteral("scenesToolbar"));
-	toolbar->setIconSize(QSize(16, 16));
-	toolbar->setFloatable(false);
-	auto a = toolbar->addAction(QIcon(QString::fromUtf8(":/res/images/plus.svg")),
-				    QString::fromUtf8(obs_frontend_get_locale_string("Add")), [this] { AddScene(); });
-	toolbar->widgetForAction(a)->setProperty("themeID", QVariant(QString::fromUtf8("addIconSmall")));
-	toolbar->widgetForAction(a)->setProperty("class", "icon-plus");
-
-	a = toolbar->addAction(QIcon(":/res/images/minus.svg"), QString::fromUtf8(obs_frontend_get_locale_string("RemoveScene")),
-			       [this] { RemoveCurrentScene(); });
-	toolbar->widgetForAction(a)->setProperty("themeID", QVariant(QString::fromUtf8("removeIconSmall")));
-	toolbar->widgetForAction(a)->setProperty("class", "icon-minus");
-	a->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+	// no bottom toolbar: add/remove/filters/order are in the context menu, reordering is drag and drop
+	auto removeAction = new QAction(QString::fromUtf8(obs_frontend_get_locale_string("RemoveScene")), this);
+	removeAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
 #ifdef __APPLE__
-	a->setShortcut({Qt::Key_Backspace});
+	removeAction->setShortcut({Qt::Key_Backspace});
 #else
-	a->setShortcut({Qt::Key_Delete});
+	removeAction->setShortcut({Qt::Key_Delete});
 #endif
-	sceneList->addAction(a);
-
-	toolbar->addSeparator();
-	a = toolbar->addAction(QIcon(":/res/images/filter.svg"), QString::fromUtf8(obs_frontend_get_locale_string("SceneFilters")),
-			       [this] {
-				       auto item = sceneList->currentItem();
-				       if (!item) {
-					       return;
-				       }
-				       auto s = obs_get_source_by_uuid(item->data(Qt::UserRole).toString().toUtf8().constData());
-				       if (!s) {
-					       auto c = obs_weak_canvas_get_canvas(canvas);
-					       if (!c) {
-						       return;
-					       }
-					       s = obs_canvas_get_source_by_name(c, item->text().toUtf8().constData());
-					       obs_canvas_release(c);
-				       }
-				       if (!s) {
-					       return;
-				       }
-				       obs_frontend_open_source_filters(s);
-				       obs_source_release(s);
-			       });
-	toolbar->widgetForAction(a)->setProperty("themeID", QVariant(QString::fromUtf8("filtersIcon")));
-	toolbar->widgetForAction(a)->setProperty("class", "icon-filter");
-	toolbar->addSeparator();
-	a = toolbar->addAction(QIcon(":/res/images/up.svg"), QString::fromUtf8(obs_frontend_get_locale_string("MoveSceneUp")),
-			       [this] { ChangeSceneIndex(true, -1, 0); });
-	toolbar->widgetForAction(a)->setProperty("themeID", QVariant(QString::fromUtf8("upArrowIconSmall")));
-	toolbar->widgetForAction(a)->setProperty("class", "icon-up");
-	a = toolbar->addAction(QIcon(":/res/images/down.svg"), QString::fromUtf8(obs_frontend_get_locale_string("MoveSceneDown")),
-			       [this] { ChangeSceneIndex(true, 1, sceneList->count() - 1); });
-	toolbar->widgetForAction(a)->setProperty("themeID", QVariant(QString::fromUtf8("downArrowIconSmall")));
-	toolbar->widgetForAction(a)->setProperty("class", "icon-down");
-	mainLayout->addWidget(toolbar, 0);
+	connect(removeAction, &QAction::triggered, [this] { RemoveCurrentScene(); });
+	sceneList->addAction(removeAction);
 
 	setObjectName(QStringLiteral("AitumStreamSuiteScenesDock")); // not "contextContainer": themes give that a top margin
 	setContentsMargins(0, 0, 0, 0);
@@ -236,60 +200,56 @@ ScenesDock::~ScenesDock()
 void ScenesDock::ChangeSceneIndex(bool relative, int offset, int invalidIdx)
 {
 	int idx = sceneList->currentRow();
-	if (idx < 0) {
+	if (idx < 0 || !sceneList->item(idx) || idx == invalidIdx) {
 		return;
 	}
-
-	auto canvasItem = sceneList->item(idx);
-	if (!canvasItem) {
-		return;
-	}
-
-	if (idx == invalidIdx) {
+	int to = relative ? idx + offset : (offset == 0 ? 0 : sceneList->count() - 1);
+	if (to < 0 || to >= sceneList->count() || to == idx) {
 		return;
 	}
 
 	sceneList->blockSignals(true);
 	auto item = sceneList->takeItem(idx);
-	if (relative) {
-		sceneList->insertItem(idx + offset, item);
-		sceneList->setCurrentRow(idx + offset);
-	} else if (offset == 0) {
-		sceneList->insertItem(offset, item);
-	} else {
-		sceneList->insertItem(sceneList->count(), item);
-	}
+	sceneList->insertItem(to, item);
+	sceneList->setCurrentRow(to);
 	item->setSelected(true);
 	sceneList->blockSignals(false);
+	SyncSceneMove(idx, to);
+}
+
+// apply a move done in this dock's list to the list that owns the scene order
+void ScenesDock::SyncSceneMove(int from, int to)
+{
+	if (from == to || from < 0 || to < 0) {
+		return;
+	}
 	if (canvasDock) {
-		canvasDock->ChangeSceneIndex(relative, offset, invalidIdx);
-	} else {
-		auto c = obs_weak_canvas_get_canvas(canvas);
-		if (obs_canvas_get_flags(c) & MAIN) {
-			auto main_window = static_cast<QMainWindow *>(obs_frontend_get_main_window());
-			if (main_window) {
-				auto sd = main_window->findChild<QDockWidget *>(QStringLiteral("scenesDock"));
-				if (sd) {
-					auto sl = sd->findChild<QListWidget *>(QStringLiteral("scenes"));
-					if (sl) {
-						sl->blockSignals(true);
-						auto item = sl->takeItem(idx);
-						if (relative) {
-							sl->insertItem(idx + offset, item);
-							sl->setCurrentRow(idx + offset);
-						} else if (offset == 0) {
-							sl->insertItem(offset, item);
-						} else {
-							sl->insertItem(sl->count(), item);
-						}
-						item->setSelected(true);
-						sl->blockSignals(false);
-					}
-				}
-			}
-		}
+		canvasDock->MoveScene(from, to);
+		return;
+	}
+	auto c = obs_weak_canvas_get_canvas(canvas);
+	bool is_main = c && (obs_canvas_get_flags(c) & MAIN);
+	if (c) {
 		obs_canvas_release(c);
 	}
+	if (!is_main) {
+		return;
+	}
+	auto main_window = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	auto sd = main_window ? main_window->findChild<QDockWidget *>(QStringLiteral("scenesDock")) : nullptr;
+	auto sl = sd ? sd->findChild<QListWidget *>(QStringLiteral("scenes")) : nullptr;
+	if (!sl || from >= sl->count() || to >= sl->count()) {
+		return;
+	}
+	sl->blockSignals(true);
+	auto current = sl->currentItem();
+	auto item = sl->takeItem(from);
+	sl->insertItem(to, item);
+	if (current) {
+		sl->setCurrentItem(current);
+	}
+	sl->blockSignals(false);
+	obs_frontend_save();
 }
 
 void ScenesDock::handleTabifiedDockWidgetActivated(QDockWidget *dockWidget)
@@ -820,10 +780,12 @@ void ScenesDock::SetGridMode(bool checked)
 	if (checked) {
 		sceneList->setResizeMode(QListView::Adjust);
 		sceneList->setViewMode(QListView::IconMode);
+		sceneList->setMovement(QListView::Static); // IconMode sets Free, which breaks drag reordering
 		sceneList->setUniformItemSizes(true);
 		sceneList->setStyleSheet("*{padding: 0; margin: 0;}");
 	} else {
 		sceneList->setViewMode(QListView::ListMode);
+		sceneList->setMovement(QListView::Static);
 		sceneList->setResizeMode(QListView::Fixed);
 		sceneList->setStyleSheet("");
 	}

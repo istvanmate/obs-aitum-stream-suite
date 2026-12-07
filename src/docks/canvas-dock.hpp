@@ -300,6 +300,7 @@ private slots:
 
 public:
 	CanvasDock(obs_data_t *settings, QWidget *parent = nullptr);
+	void MoveScene(int from, int to);
 	CanvasDock(const char *canvas_name, QWidget *parent = nullptr);
 	~CanvasDock();
 
