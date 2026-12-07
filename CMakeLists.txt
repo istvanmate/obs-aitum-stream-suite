@@ -120,6 +120,7 @@ target_sources(${PROJECT_NAME} PRIVATE
   src/utils/widgets/focus-scroll-spinbox.cpp
   src/utils/widgets/hotkey-edit.cpp
   src/utils/widgets/locked-checkbox.cpp
+  src/utils/widgets/output-row.cpp
   src/utils/widgets/output-widget.cpp
   src/utils/widgets/pixmap-label.cpp
   src/utils/widgets/scene-list-widget-item.cpp
@@ -143,6 +144,7 @@ target_sources(${PROJECT_NAME} PRIVATE
   src/utils/widgets/focus-scroll-spinbox.hpp
   src/utils/widgets/hotkey-edit.hpp
   src/utils/widgets/locked-checkbox.hpp
+  src/utils/widgets/output-row.hpp
   src/utils/widgets/output-widget.hpp
   src/utils/widgets/pixmap-label.hpp
   src/utils/widgets/scene-list-widget-item.hpp

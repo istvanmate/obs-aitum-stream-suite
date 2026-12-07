@@ -6,6 +6,7 @@
 #include <QPushButton>
 #include <QTimer>
 #include <QDateTime>
+#include "output-row.hpp"
 
 class OutputWidget : public QFrame {
 	Q_OBJECT
@@ -15,7 +16,7 @@ private:
 
 	QPushButton *outputButton = nullptr;
 	QPushButton *extraButton = nullptr;
-	QLabel *canvasLabel = nullptr;
+	ElidedLabel *canvasLabel = nullptr;
 	obs_output_t *output = nullptr;
 
 	std::function<void()> onStarted = nullptr;

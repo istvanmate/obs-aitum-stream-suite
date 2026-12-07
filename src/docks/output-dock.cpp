@@ -131,18 +131,10 @@ OutputDock::OutputDock(QWidget *parent) : QFrame(parent)
 	mainLayout->setContentsMargins(0, 0, 0, 0);
 	t->setLayout(mainLayout);
 
-	mainPlatformIconLabel = new QLabel;
-	mainPlatformIconLabel->setPixmap(
-		getPlatformIconFromEndpoint(QString::fromUtf8("")).pixmap(outputPlatformIconSize, outputPlatformIconSize));
-
-	auto l2 = new QHBoxLayout;
-	l2->setContentsMargins(5, 0, 5, 0);
-	l2->setSpacing(0);
-
-	l2->addWidget(mainPlatformIconLabel);
-	l2->addWidget(new QLabel(QString::fromUtf8(obs_module_text("BuiltinStream"))), 1);
-	mainStreamCanvasLabel = new QLabel(QString::fromUtf8(obs_module_text("MainCanvas")));
-	l2->addWidget(mainStreamCanvasLabel, 1);
+	mainPlatformIconLabel = CreateOutputRowIcon(getPlatformIconFromEndpoint(QString::fromUtf8("")), false);
+	auto streamLabels = new OutputRowLabels(QString::fromUtf8(obs_module_text("BuiltinStream")),
+						QString::fromUtf8(obs_module_text("MainCanvas")));
+	mainStreamCanvasLabel = streamLabels->canvasLabel();
 	mainStreamButton = new QPushButton;
 	mainStreamButton->setObjectName(QStringLiteral("canvasStream"));
 	mainStreamButton->setMinimumHeight(30);
@@ -191,19 +183,12 @@ OutputDock::OutputDock(QWidget *parent) : QFrame(parent)
 	});
 	//streamButton->setSizePolicy(sp2);
 	mainStreamButton->setToolTip(QString::fromUtf8(obs_module_text("Stream")));
-	l2->addWidget(mainStreamButton);
-	//mainLayout->addLayout(l2);
 
 	mainStreamGroup = new QFrame;
-	mainStreamGroup->setLayout(l2);
+	SetupOutputRow(mainStreamGroup, mainPlatformIconLabel, streamLabels, CreateOutputRowActions({mainStreamButton}));
 
 	mainLayout->addWidget(mainStreamGroup);
 
-	l2 = new QHBoxLayout;
-	l2->setContentsMargins(5, 0, 5, 0);
-	l2->setSpacing(0);
-	l2->addWidget(new QLabel(QString::fromUtf8(obs_module_text("BuiltinRecord"))), 1);
-	l2->addWidget(new QLabel(QString::fromUtf8(obs_module_text("MainCanvas"))), 1);
 	mainRecordButton = new QPushButton;
 	mainRecordButton->setObjectName(QStringLiteral("canvasRecord"));
 	mainRecordButton->setMinimumHeight(30);
@@ -213,17 +198,12 @@ OutputDock::OutputDock(QWidget *parent) : QFrame(parent)
 	mainRecordButton->setChecked(false);
 	QObject::connect(mainRecordButton, SIGNAL(clicked()), main_window, SLOT(RecordActionTriggered()));
 
-	l2->addWidget(mainRecordButton);
-
 	mainRecordGroup = new QFrame;
-	mainRecordGroup->setLayout(l2);
+	SetupOutputRow(mainRecordGroup, CreateOutputRowIcon(QIcon(":/aitum/media/record.svg"), true),
+		       new OutputRowLabels(QString::fromUtf8(obs_module_text("BuiltinRecord")),
+					   QString::fromUtf8(obs_module_text("MainCanvas"))),
+		       CreateOutputRowActions({mainRecordButton}));
 	mainLayout->addWidget(mainRecordGroup);
-
-	l2 = new QHBoxLayout;
-	l2->setContentsMargins(5, 0, 5, 0);
-	l2->setSpacing(0);
-	l2->addWidget(new QLabel(QString::fromUtf8(obs_module_text("BuiltinBacktrack"))), 1);
-	l2->addWidget(new QLabel(QString::fromUtf8(obs_module_text("MainCanvas"))), 1);
 
 	//mainBacktrackCheckbox =
 
@@ -280,22 +260,13 @@ OutputDock::OutputDock(QWidget *parent) : QFrame(parent)
 		}
 	});
 
-	auto l3 = new QHBoxLayout;
-	l3->setContentsMargins(0, 0, 0, 0);
-	l3->setSpacing(0);
-	l3->addWidget(mainBacktrackCheckboxButton);
-	l3->addWidget(mainBacktrackButton);
-	l2->addLayout(l3);
-
 	mainBacktrackGroup = new QFrame;
-	mainBacktrackGroup->setLayout(l2);
+	SetupOutputRow(mainBacktrackGroup, CreateOutputRowIcon(QIcon(":/aitum/media/backtrack_off.svg"), true),
+		       new OutputRowLabels(QString::fromUtf8(obs_module_text("BuiltinBacktrack")),
+					   QString::fromUtf8(obs_module_text("MainCanvas"))),
+		       CreateOutputRowActions({mainBacktrackCheckboxButton, mainBacktrackButton}));
 	mainLayout->addWidget(mainBacktrackGroup);
 
-	l2 = new QHBoxLayout;
-	l2->setContentsMargins(5, 0, 5, 0);
-	l2->setSpacing(0);
-	l2->addWidget(new QLabel(QString::fromUtf8(obs_module_text("BuiltinVirtualCamera"))), 1);
-	l2->addWidget(new QLabel(QString::fromUtf8(obs_module_text("MainCanvas"))), 1);
 	mainVirtualCamButton = new QPushButton;
 	mainVirtualCamButton->setObjectName(QStringLiteral("canvasVirtualCamera"));
 	mainVirtualCamButton->setMinimumHeight(30);
@@ -314,10 +285,11 @@ OutputDock::OutputDock(QWidget *parent) : QFrame(parent)
 		}
 	});
 
-	l2->addWidget(mainVirtualCamButton);
-
 	mainVirtualCamGroup = new QFrame;
-	mainVirtualCamGroup->setLayout(l2);
+	SetupOutputRow(mainVirtualCamGroup, CreateOutputRowIcon(QIcon(":/aitum/media/virtual_cam_off.svg"), true),
+		       new OutputRowLabels(QString::fromUtf8(obs_module_text("BuiltinVirtualCamera")),
+					   QString::fromUtf8(obs_module_text("MainCanvas"))),
+		       CreateOutputRowActions({mainVirtualCamButton}));
 	mainLayout->addWidget(mainVirtualCamGroup);
 
 	connect(&videoCheckTimer, &QTimer::timeout, [this] {
@@ -331,8 +303,7 @@ OutputDock::OutputDock(QWidget *parent) : QFrame(parent)
 				service ? obs_service_get_connect_info(service, OBS_SERVICE_CONNECT_INFO_SERVER_URL) : "");
 			if (url != mainPlatformUrl) {
 				mainPlatformUrl = url;
-				mainPlatformIconLabel->setPixmap(
-					getPlatformIconFromEndpoint(url).pixmap(outputPlatformIconSize, outputPlatformIconSize));
+				SetOutputRowIcon(mainPlatformIconLabel, getPlatformIconFromEndpoint(url), false);
 			}
 		}
 
@@ -538,9 +509,15 @@ void OutputDock::LoadSettings()
 
 	obs_data_array_release(outputs2);
 
-	QWidget *spacer = new QWidget();
-	spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-	mainLayout->addWidget(spacer);
+	// one spacer, kept as the last item, takes extra height so the rows keep their minimum height
+	if (!rowsSpacer) {
+		rowsSpacer = new QWidget();
+		rowsSpacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+	} else {
+		mainLayout->removeWidget(rowsSpacer);
+	}
+	mainLayout->addWidget(rowsSpacer);
+	SyncOutputRowActionWidths(this);
 
 	auto start_hotkey = obs_data_get_array(current_profile_config, "start_all_outputs_hotkey");
 	auto stop_hotkey = obs_data_get_array(current_profile_config, "stop_all_outputs_hotkey");
@@ -659,9 +636,9 @@ void OutputDock::UpdateMainStreamStatus(bool active)
 	}
 	obs_output_release(output);
 	if (canvasNamesList.count() > 1) {
-		mainStreamCanvasLabel->setText(canvasNamesList.join(", "));
+		mainStreamCanvasLabel->setFullText(canvasNamesList.join(", "));
 	} else {
-		mainStreamCanvasLabel->setText(QString::fromUtf8(obs_module_text("MainCanvas")));
+		mainStreamCanvasLabel->setFullText(QString::fromUtf8(obs_module_text("MainCanvas")));
 	}
 }
 

@@ -16,8 +16,9 @@ class OutputDock : public QFrame {
 private:
 	int outputPlatformIconSize = 36;
 	QVBoxLayout *mainLayout = nullptr;
+	QWidget *rowsSpacer = nullptr;
 	QLabel *mainPlatformIconLabel = nullptr;
-	QLabel *mainStreamCanvasLabel = nullptr;
+	ElidedLabel *mainStreamCanvasLabel = nullptr;
 	QPushButton *mainStreamButton = nullptr;
 	QPushButton *mainRecordButton = nullptr;
 	QPushButton *mainBacktrackCheckboxButton = nullptr;

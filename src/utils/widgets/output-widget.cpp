@@ -26,25 +26,24 @@ OutputWidget::OutputWidget(obs_data_t *output_data, QWidget *parent) : QFrame(pa
 
 	setObjectName(name);
 
-	auto outputLayout = new QHBoxLayout;
-	outputLayout->setContentsMargins(5, 0, 5, 0);
-	outputLayout->setSpacing(0);
-
 	outputButton = new QPushButton;
 	outputButton->setMinimumHeight(30);
 	outputButton->setObjectName(QStringLiteral("canvasOutput"));
 
 	auto output_type = obs_data_get_string(settings, "type");
+	QLabel *iconLabel = nullptr;
 	if (output_type[0] == '\0' || strcmp(output_type, "stream") == 0) {
 		auto endpoint = QString::fromUtf8(obs_data_get_string(settings, "stream_server"));
-		auto platformIconLabel = new QLabel;
-		auto platformIcon = getPlatformIconFromEndpoint(endpoint);
-
-		platformIconLabel->setPixmap(platformIcon.pixmap(outputPlatformIconSize, outputPlatformIconSize));
-
-		outputLayout->addWidget(platformIconLabel);
+		iconLabel = CreateOutputRowIcon(getPlatformIconFromEndpoint(endpoint), false);
+	} else if (strcmp(output_type, "record") == 0) {
+		iconLabel = CreateOutputRowIcon(QIcon(":/aitum/media/record.svg"), true);
+	} else if (strcmp(output_type, "backtrack") == 0) {
+		iconLabel = CreateOutputRowIcon(QIcon(":/aitum/media/backtrack_off.svg"), true);
+	} else if (strcmp(output_type, "ffmpeg") == 0) {
+		iconLabel = CreateOutputRowIcon(QIcon(":/aitum/media/ffmpeg_off.svg"), true);
+	} else {
+		iconLabel = CreateOutputRowIcon(QIcon(), true);
 	}
-	outputLayout->addWidget(new QLabel(name), 1);
 
 	if (strcmp(output_type, "record") == 0) {
 		outputButton->setIcon(create2StateIcon(":/aitum/media/recording.svg", ":/aitum/media/record.svg"));
@@ -269,21 +268,15 @@ OutputWidget::OutputWidget(obs_data_t *output_data, QWidget *parent) : QFrame(pa
 
 	setProperty("class", "output-frame");
 
-	canvasLabel = new QLabel;
+	auto labels = new OutputRowLabels(name, QString());
+	canvasLabel = labels->canvasLabel();
 	UpdateCanvas();
-	outputLayout->addWidget(canvasLabel, 1);
+	QList<QWidget *> buttons;
+	buttons.append(outputButton);
 	if (extraButton) {
-		auto l3 = new QHBoxLayout;
-		l3->setContentsMargins(0, 0, 0, 0);
-		l3->setSpacing(0);
-		l3->addWidget(outputButton);
-		l3->addWidget(extraButton);
-		outputLayout->addLayout(l3);
-	} else {
-		outputLayout->addWidget(outputButton);
+		buttons.append(extraButton);
 	}
-
-	setLayout(outputLayout);
+	SetupOutputRow(this, iconLabel, labels, CreateOutputRowActions(buttons));
 
 	std::string startName = "AitumStreamSuiteStartOutput";
 	startName += nameChars;
@@ -1405,11 +1398,12 @@ void OutputWidget::UpdateCanvas()
 		canvases.insert(QString::fromUtf8(cn[0] == '\0' ? obs_module_text("MainCanvas") : cn));
 		obs_data_release(item);
 	}
-	canvasLabel->setText(canvases.isEmpty()
+	canvasLabel->setFullText(canvases.isEmpty()
 				     ? QString::fromUtf8(canvas_name[0] == '\0' ? obs_module_text("MainCanvas") : canvas_name)
 				     : canvases.values().join(", "));
 	obs_data_array_release(video_encoders);
 
+	QColor borderColor; // invalid = transparent, the row keeps a same-sized border either way
 	auto canvas = obs_data_get_array(current_profile_config, "canvas");
 	count = obs_data_array_count(canvas);
 	for (size_t i = 0; i < count; i++) {
@@ -1420,13 +1414,14 @@ void OutputWidget::UpdateCanvas()
 		auto cn = obs_data_get_string(item, "name");
 		if (cn[0] != '\0' && strcmp(cn, canvas_name) == 0) {
 			auto c = color_from_int(obs_data_get_int(item, "color"));
-			setStyleSheet(QString(".output-frame { border: 2px solid %1;}").arg(c.name(QColor::HexRgb)));
+			borderColor = c;
 			obs_data_release(item);
 			break;
 		}
 		obs_data_release(item);
 	}
 	obs_data_array_release(canvas);
+	SetOutputRowBorderColor(this, borderColor);
 }
 
 void OutputWidget::ensure_directory(char *path)
