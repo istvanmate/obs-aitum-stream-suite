@@ -30,6 +30,9 @@ PropertiesDock::PropertiesDock(QWidget *parent) : QFrame(parent)
 	auto sh = obs_get_signal_handler();
 	signal_handler_connect(sh, "canvas_create", canvas_create, this);
 	auto ml = new QVBoxLayout;
+	// no outer margin like the other docks, the scrolled content keeps its own padding
+	ml->setContentsMargins(0, 0, 0, 0);
+	ml->setSpacing(0);
 	setLayout(ml);
 
 	auto scrollArea = new QScrollArea;

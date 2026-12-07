@@ -23,6 +23,9 @@ TransformDock::TransformDock(QWidget *parent) : QFrame(parent)
 	setProperty("class", QVariant(QCoreApplication::translate("OBSBasicTransform", "dialog-container", nullptr)));
 
 	auto ml = new QVBoxLayout;
+	// padding comes from the theme's dialog-container class, no extra layout margin on top of it
+	ml->setContentsMargins(0, 0, 0, 0);
+	ml->setSpacing(0);
 	setLayout(ml);
 
 	auto scrollArea = new QScrollArea;

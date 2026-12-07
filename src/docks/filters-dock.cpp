@@ -112,7 +112,7 @@ FiltersDock::FiltersDock(QWidget *parent) : QFrame(parent)
 	toolbar->widgetForAction(a)->setProperty("class", "icon-down");
 	mainLayout->addWidget(toolbar, 0);
 
-	setObjectName(QStringLiteral("contextContainer"));
+	setObjectName(QStringLiteral("AitumStreamSuiteFiltersDock")); // not "contextContainer": themes give that a top margin
 	setContentsMargins(0, 0, 0, 0);
 	mainLayout->setSpacing(0);
 	mainLayout->setContentsMargins(0, 0, 0, 0);

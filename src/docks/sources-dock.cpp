@@ -18,6 +18,8 @@ SourcesDock::SourcesDock(QWidget *parent) : QFrame(parent)
 	setObjectName("AitumStreamSuiteSourcesDock");
 
 	auto sourcesGroupLayout = new QVBoxLayout(this);
+	sourcesGroupLayout->setContentsMargins(0, 0, 0, 0);
+	sourcesGroupLayout->setSpacing(0);
 	setLayout(sourcesGroupLayout);
 
 	sourceList = new SourceTree(

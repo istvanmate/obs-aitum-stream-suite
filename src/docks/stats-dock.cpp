@@ -14,6 +14,8 @@ extern QTabBar *modesTabBar;
 StatsDock::StatsDock(QWidget *parent) : QFrame(parent)
 {
 	auto layout = new QVBoxLayout(this);
+	layout->setContentsMargins(0, 0, 0, 0);
+	layout->setSpacing(0);
 	setLayout(layout);
 
 	table = new QTableView(this);
