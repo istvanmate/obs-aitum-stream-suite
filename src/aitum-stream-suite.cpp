@@ -85,6 +85,7 @@ static bool dock_layout_ready = false;
 QTimer dock_layout_settle_timer;
 static QElapsedTimer dock_layout_settle_elapsed;
 static constexpr int dock_layout_settle_max_ms = 3000;
+static QAction *showAitumBarAction = nullptr;
 
 static bool dock_debug_enabled()
 {
@@ -131,6 +132,23 @@ static QString current_dock_mode()
 	return modesTabBar->tabText(index);
 }
 
+static bool aitum_bar_visible()
+{
+	auto user_config = obs_frontend_get_user_config();
+	return !user_config || !config_get_bool(user_config, "Aitum", "HideBar");
+}
+
+static void apply_aitum_bar_visibility()
+{
+	bool visible = aitum_bar_visible();
+	if (toolbar) {
+		toolbar->setVisible(visible);
+	}
+	if (showAitumBarAction && showAitumBarAction->isChecked() != visible) {
+		showAitumBarAction->setChecked(visible);
+	}
+}
+
 // A maximized window whose layout got out of step with the screen is fixed by maximizing it again,
 // which lets Windows compute the geometry. Do not setGeometry(availableGeometry): geometry() is the client
 // area, so that makes the window a title bar taller than the screen and pushes the status bar off screen.
@@ -153,6 +171,16 @@ static void fix_maximized_geometry()
 		main_window->showMaximized();
 	}
 #endif // WIN32
+}
+
+static void set_aitum_bar_visible(bool visible)
+{
+	auto user_config = obs_frontend_get_user_config();
+	if (user_config) {
+		config_set_bool(user_config, "Aitum", "HideBar", !visible);
+		config_save_safe(user_config, "tmp", "bak");
+	}
+	apply_aitum_bar_visibility();
 }
 
 void AskUpdate()
@@ -929,6 +957,8 @@ void load_dock_state(QString mode)
 {
 	log_dock_layout("load", mode);
 	load_dock_state_internal(mode);
+	// restoreState also restores toolbar visibility, the Aitum bar visibility is a global setting
+	apply_aitum_bar_visibility();
 }
 
 static void load_dock_state_internal(QString mode)
@@ -2327,9 +2357,42 @@ bool obs_module_load(void)
 
 	toolbar = new TabToolBar(modesTabBar);
 	toolbar->setObjectName(QStringLiteral("AitumToolbar"));
+	toolbar->setWindowTitle(QString::fromUtf8(obs_module_text("AitumStreamSuite")));
 	main_window->addToolBar(toolbar);
 	toolbar->setFloatable(false);
+	// user toggled the bar through Qt's toolbar context menu
+	QObject::connect(toolbar->toggleViewAction(), &QAction::triggered, [](bool checked) { set_aitum_bar_visible(checked); });
 	main_window->installEventFilter(new MainWindowResizeFilter(main_window));
+	toolbar->setVisible(aitum_bar_visible());
+
+	// Aitum submenu in Tools, also the way to reach dock modes and settings while the bar is hidden
+	auto aitumMenuAction =
+		static_cast<QAction *>(obs_frontend_add_tools_menu_qaction(obs_module_text("AitumStreamSuite")));
+	auto aitumMenu = new QMenu(main_window);
+	aitumMenuAction->setMenu(aitumMenu);
+	showAitumBarAction = aitumMenu->addAction(QString::fromUtf8(obs_module_text("ShowAitumBar")));
+	showAitumBarAction->setCheckable(true);
+	showAitumBarAction->setChecked(aitum_bar_visible());
+	QObject::connect(showAitumBarAction, &QAction::triggered, [](bool checked) { set_aitum_bar_visible(checked); });
+	auto dockModesMenu = aitumMenu->addMenu(QString::fromUtf8(obs_module_text("DockModes")));
+	QObject::connect(dockModesMenu, &QMenu::aboutToShow, [dockModesMenu] {
+		dockModesMenu->clear();
+		for (int i = 0; i < modesTabBar->count(); i++) {
+			if (!modesTabBar->isTabVisible(i)) {
+				continue;
+			}
+			auto text = modesTabBar->tabText(i);
+			auto tooltip = modesTabBar->tabToolTip(i);
+			if (text.length() <= 2 && !tooltip.isEmpty()) {
+				text = text + " " + tooltip; // icon-only tab
+			}
+			auto a = dockModesMenu->addAction(modesTabBar->tabIcon(i), text, [i] { modesTabBar->setCurrentIndex(i); });
+			a->setCheckable(true);
+			a->setChecked(i == modesTabBar->currentIndex());
+		}
+	});
+	aitumMenu->addSeparator();
+	aitumMenu->addAction(QString::fromUtf8(obs_module_text("Settings")), [] { open_config_dialog(0, nullptr); });
 	//tb->setMovable(false);
 	//tb->setAllowedAreas(Qt::ToolBarArea::TopToolBarArea);
 
@@ -2503,6 +2566,8 @@ bool obs_module_load(void)
 				});
 			}
 		}
+		menu.addAction(QString::fromUtf8(obs_module_text("HideAitumBar")), [] { set_aitum_bar_visible(false); });
+		menu.addSeparator();
 		auto a = menu.addAction(QString::fromUtf8(obs_module_text("DockModeAutoSave")), [] {
 			if (!current_profile_config) {
 				return;
