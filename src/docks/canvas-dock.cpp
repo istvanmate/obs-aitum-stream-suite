@@ -1102,7 +1102,7 @@ void CanvasDock::LoadProjectors(obs_data_array_t *pa)
 		obs_source_t *source = source_uuid[0] == '\0' ? nullptr : obs_get_source_by_uuid(source_uuid);
 
 		OBSProjector *projector = new OBSProjector(source ? nullptr : canvas, source, monitor,
-							   [this](OBSProjector *p) { DeleteProjector(p); });
+							   [this](OBSProjector *p) { DeleteProjector(p); }, true);
 		obs_source_release(source);
 
 		auto g = obs_data_get_string(p, "geometry");
@@ -1112,7 +1112,8 @@ void CanvasDock::LoadProjectors(obs_data_array_t *pa)
 
 			if (!WindowPositionValid(projector->normalGeometry())) {
 				QRect rect = QGuiApplication::primaryScreen()->geometry();
-				projector->setGeometry(QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter, size(), rect));
+				projector->setGeometry(
+					QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter, projector->size(), rect));
 			}
 
 			if (obs_data_get_bool(p, "alwaysOnTopOverridden")) {

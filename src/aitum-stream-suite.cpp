@@ -18,12 +18,14 @@
 #include "utils/icon.hpp"
 #include "utils/obs-websocket-api.h"
 #include "utils/widgets/pixmap-label.hpp"
+#include "utils/widgets/projector.hpp"
 #include "version.h"
 #include <obs-frontend-api.h>
 #include <obs-module.h>
 #include <QApplication>
 #include <QDesktopServices>
 #include <QDockWidget>
+#include <QElapsedTimer>
 #include <QMainWindow>
 #include <QMap>
 #include <QMenu>
@@ -76,6 +78,82 @@ std::vector<std::tuple<std::string, std::string, std::string>> extensions = {};
 extern QWidget *aitumSettingsWidget;
 
 static bool finished_loading = false;
+
+// Automatic dock state saving is blocked until the startup (or profile change) layout has been applied
+// to a main window whose geometry has settled. Otherwise transient layouts get persisted.
+static bool dock_layout_ready = false;
+QTimer dock_layout_settle_timer;
+static QElapsedTimer dock_layout_settle_elapsed;
+static constexpr int dock_layout_settle_max_ms = 3000;
+
+static bool dock_debug_enabled()
+{
+	return current_profile_config && obs_data_get_bool(current_profile_config, "debug_dock_layout");
+}
+
+static void log_dock_layout(const char *action, const QString &mode)
+{
+	if (!dock_debug_enabled()) {
+		return;
+	}
+	auto main_window = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	if (!main_window) {
+		return;
+	}
+	auto g = main_window->geometry();
+	int visible_docks = 0;
+	for (auto dock : main_window->findChildren<QDockWidget *>()) {
+		if (dock->isVisible()) {
+			visible_docks++;
+		}
+	}
+	blog(LOG_INFO,
+	     "[Aitum Stream Suite] dock layout %s '%s': ready=%d window=%dx%d+%d+%d maximized=%d minimized=%d visible=%d "
+	     "visible_docks=%d",
+	     action, mode.toUtf8().constData(), dock_layout_ready ? 1 : 0, g.width(), g.height(), g.x(), g.y(),
+	     main_window->isMaximized() ? 1 : 0, main_window->isMinimized() ? 1 : 0, main_window->isVisible() ? 1 : 0,
+	     visible_docks);
+}
+
+static QString current_dock_mode()
+{
+	if (!modesTabBar) {
+		return QString();
+	}
+	auto index = modesTabBar->currentIndex();
+	if (index < 0) {
+		return QString();
+	}
+	auto d = modesTabBar->tabData(index);
+	if (!d.isNull() && d.isValid() && !d.toString().isEmpty()) {
+		return d.toString();
+	}
+	return modesTabBar->tabText(index);
+}
+
+// A maximized window whose layout got out of step with the screen is fixed by maximizing it again,
+// which lets Windows compute the geometry. Do not setGeometry(availableGeometry): geometry() is the client
+// area, so that makes the window a title bar taller than the screen and pushes the status bar off screen.
+static void fix_maximized_geometry()
+{
+#ifdef WIN32
+	const auto main_window = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	if (!main_window || !main_window->isMaximized() || !main_window->screen()) {
+		return;
+	}
+	auto avail = main_window->screen()->availableGeometry();
+	auto frame = main_window->frameGeometry();
+	// a correct maximized frame covers the available area and overhangs it by at most the border width
+	const int tolerance = 16;
+	bool covers = frame.contains(avail);
+	bool overhangs = frame.left() < avail.left() - tolerance || frame.top() < avail.top() - tolerance ||
+			 frame.right() > avail.right() + tolerance || frame.bottom() > avail.bottom() + tolerance;
+	if (!covers || overhangs) {
+		main_window->showNormal();
+		main_window->showMaximized();
+	}
+#endif // WIN32
+}
 
 void AskUpdate()
 {
@@ -280,15 +358,11 @@ void save_dock_state(QString mode)
 	if (!main_window) {
 		return;
 	}
+	log_dock_layout("save", mode);
 	auto state = main_window->saveState();
 	auto b64 = state.toBase64();
 	std::string setting_name = "dock_state_" + mode.toStdString();
 	obs_data_set_string(current_profile_config, setting_name.c_str(), b64.constData());
-	b64 = main_window->saveGeometry().toBase64();
-	obs_data_set_string(current_profile_config, "main_geometry", b64.constData());
-	auto maximized = main_window->isMaximized();
-	auto minimized = main_window->isMinimized();
-	obs_data_set_string(current_profile_config, "main_state", maximized ? "maximized" : minimized ? "minimized" : "normal");
 	auto main_dock = main_window->findChild<QDockWidget *>(QStringLiteral("AitumStreamSuiteMainCanvas"));
 	if (!main_dock) {
 		main_dock = main_window->findChild<QDockWidget *>(QStringLiteral("previewDock"));
@@ -309,6 +383,22 @@ void save_dock_state(QString mode)
 	if (stats_dock) {
 		QMetaObject::invokeMethod(stats_dock, "SaveSettings", Q_ARG(bool, false), Q_ARG(QString, mode));
 	}
+}
+
+// Main window geometry is only stored once the startup layout has been applied, and never while minimized,
+// so a transient geometry (startup, projector opening, exit) does not replace a good one.
+void save_main_window_state()
+{
+	if (!current_profile_config || !dock_layout_ready) {
+		return;
+	}
+	auto main_window = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	if (!main_window || !main_window->isVisible() || main_window->isMinimized()) {
+		return;
+	}
+	auto b64 = main_window->saveGeometry().toBase64();
+	obs_data_set_string(current_profile_config, "main_geometry", b64.constData());
+	obs_data_set_string(current_profile_config, "main_state", main_window->isMaximized() ? "maximized" : "normal");
 }
 
 void fill_central_widget()
@@ -833,7 +923,15 @@ std::vector<std::tuple<std::string, void (*)(void), QString, bool>> fixed_tabs =
 static bool scene_collection_changing = false;
 static bool applying_dock_layout = false;
 
+static void load_dock_state_internal(QString mode);
+
 void load_dock_state(QString mode)
+{
+	log_dock_layout("load", mode);
+	load_dock_state_internal(mode);
+}
+
+static void load_dock_state_internal(QString mode)
 {
 	if (!current_profile_config) {
 		return;
@@ -1241,7 +1339,7 @@ void save_current_profile_config(bool save_docks)
 	dstr_cat(&path, "aitum.json");
 
 	if (save_docks) {
-		if (!obs_data_get_bool(current_profile_config, "dock_mode_manual_save")) {
+		if (dock_layout_ready && !obs_data_get_bool(current_profile_config, "dock_mode_manual_save")) {
 			auto index = modesTabBar->currentIndex();
 			if (index >= 0) {
 				QString tn;
@@ -1268,6 +1366,7 @@ void save_current_profile_config(bool save_docks)
 		obs_data_set_array(current_profile_config, "custom_dock_modes", custom_modes);
 		obs_data_array_release(custom_modes);
 	}
+	save_main_window_state();
 	if (output_dock) {
 		output_dock->SaveSettings();
 	}
@@ -1676,6 +1775,97 @@ extern QCef *cef;
 void DestroyPanelCookieManager();
 static bool restart = false;
 
+static void begin_dock_layout_settle()
+{
+	dock_layout_ready = false;
+	SetProjectorRestoreHold(true);
+	dock_layout_settle_elapsed.start();
+	// restarted by every main window resize, fires once the geometry has been stable for a moment
+	dock_layout_settle_timer.start();
+}
+
+static void finish_dock_layout_settle()
+{
+	auto main_window = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	if (!main_window || !current_profile_config) {
+		dock_layout_ready = true;
+		SetProjectorRestoreHold(false);
+		return;
+	}
+	fix_maximized_geometry();
+	auto mode = current_dock_mode();
+	if (!mode.isEmpty() && !applying_dock_layout) {
+		applying_dock_layout = true;
+		load_dock_state(mode);
+		applying_dock_layout = false;
+	}
+	// queued so it runs after the queued work load_dock_state scheduled (LoadMode, fill_central_widget)
+	QMetaObject::invokeMethod(
+		main_window,
+		[] {
+			auto main_window = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+			if (main_window) {
+				loaded_docks.clear();
+				for (auto dock : main_window->findChildren<QDockWidget *>()) {
+					if (dock->isVisible()) {
+						loaded_docks.append(dock->objectName());
+					}
+				}
+			}
+			dock_layout_ready = true;
+			log_dock_layout("ready", current_dock_mode());
+			SetProjectorRestoreHold(false);
+		},
+		Qt::QueuedConnection);
+}
+
+static void main_window_resized()
+{
+	if (!dock_layout_ready) {
+		if (dock_layout_settle_timer.isActive() && dock_layout_settle_elapsed.elapsed() < dock_layout_settle_max_ms) {
+			dock_layout_settle_timer.start();
+		}
+		return;
+	}
+	load_dock_state_timer.stop();
+	if (applying_dock_layout) {
+		return;
+	}
+	auto main_window = static_cast<QMainWindow *>(obs_frontend_get_main_window());
+	if (!main_window) {
+		return;
+	}
+	QList<QString> current_docks;
+	for (auto dock : main_window->findChildren<QDockWidget *>()) {
+		if (dock->isVisible()) {
+			current_docks.append(dock->objectName());
+		}
+	}
+	if (current_docks == loaded_docks) {
+		if (finished_loading) {
+			load_dock_state_timer.start();
+		}
+	} else if (main_window->isVisible() && !main_window->isMinimized() && current_profile_config &&
+		   !obs_data_get_bool(current_profile_config, "dock_mode_manual_save")) {
+		save_dock_state(current_dock_mode());
+		loaded_docks = current_docks;
+	}
+}
+
+class MainWindowResizeFilter : public QObject {
+public:
+	using QObject::QObject;
+
+protected:
+	bool eventFilter(QObject *obj, QEvent *event) override
+	{
+		if (event->type() == QEvent::Resize) {
+			main_window_resized();
+		}
+		return QObject::eventFilter(obj, event);
+	}
+};
+
 static void frontend_event(enum obs_frontend_event event, void *private_data)
 {
 	UNUSED_PARAMETER(private_data);
@@ -1758,6 +1948,7 @@ static void frontend_event(enum obs_frontend_event event, void *private_data)
 				main_window->showNormal();
 			}
 		}
+		begin_dock_layout_settle();
 		auto scene = obs_frontend_get_current_scene();
 		if (scene) {
 			if (properties_dock) {
@@ -1776,10 +1967,15 @@ static void frontend_event(enum obs_frontend_event event, void *private_data)
 		DestroyPanelCookieManager();
 		load_browser_panels();
 		load_current_profile_config();
+		begin_dock_layout_settle();
 	} else if (event == OBS_FRONTEND_EVENT_PROFILE_CHANGING) {
 		save_current_profile_config(true);
+		dock_layout_ready = false;
+		dock_layout_settle_timer.stop();
 		unload_browser_panels();
 	} else if (event == OBS_FRONTEND_EVENT_EXIT || event == OBS_FRONTEND_EVENT_SCRIPTING_SHUTDOWN) {
+		dock_layout_ready = false;
+		dock_layout_settle_timer.stop();
 		if (current_profile_config) {
 			obs_data_release(current_profile_config);
 			current_profile_config = nullptr;
@@ -2133,6 +2329,7 @@ bool obs_module_load(void)
 	toolbar->setObjectName(QStringLiteral("AitumToolbar"));
 	main_window->addToolBar(toolbar);
 	toolbar->setFloatable(false);
+	main_window->installEventFilter(new MainWindowResizeFilter(main_window));
 	//tb->setMovable(false);
 	//tb->setAllowedAreas(Qt::ToolBarArea::TopToolBarArea);
 
@@ -2174,7 +2371,8 @@ bool obs_module_load(void)
 
 	QObject::connect(modesTabBar, &QTabBar::currentChanged, [](int index) {
 		applying_dock_layout = true;
-		if (!current_profile_config || !obs_data_get_bool(current_profile_config, "dock_mode_manual_save")) {
+		if (dock_layout_ready &&
+		    (!current_profile_config || !obs_data_get_bool(current_profile_config, "dock_mode_manual_save"))) {
 			save_dock_state(modesTab);
 		}
 		auto d = modesTabBar->tabData(index);
@@ -2199,16 +2397,7 @@ bool obs_module_load(void)
 				obs_data_release(d2);
 			}
 		}
-#ifdef WIN32
-		const auto main_window = static_cast<QMainWindow *>(obs_frontend_get_main_window());
-		if (main_window && main_window->isMaximized()) {
-			auto geo = main_window->screen()->availableGeometry();
-			if (main_window->geometry() != geo) {
-				main_window->setGeometry(geo);
-				main_window->showMaximized();
-			}
-		}
-#endif // WIN32
+		fix_maximized_geometry();
 		applying_dock_layout = false;
 	});
 
@@ -2539,37 +2728,7 @@ void TabToolBar::checkOrientation() const
 
 void TabToolBar::resizeEvent(QResizeEvent *event)
 {
-	load_dock_state_timer.stop();
-	if (!applying_dock_layout && !isFloating()) {
-		auto main_window = static_cast<QMainWindow *>(obs_frontend_get_main_window());
-		if (!main_window) {
-			return;
-		}
-		auto docks = main_window->findChildren<QDockWidget *>();
-		QList<QString> current_docks;
-		for (auto &dock : docks) {
-			if (dock->isVisible()) {
-				current_docks.append(dock->objectName());
-			}
-		}
-		if (current_docks == loaded_docks) {
-			if (finished_loading) {
-				load_dock_state_timer.start();
-			}
-		} else if (main_window->isVisible() && current_profile_config &&
-			   !obs_data_get_bool(current_profile_config, "dock_mode_manual_save")) {
-			auto index = modesTabBar->currentIndex();
-			if (index >= 0) {
-				auto d = modesTabBar->tabData(index);
-				if (!d.isNull() && d.isValid() && !d.toString().isEmpty()) {
-					save_dock_state(d.toString());
-				} else {
-					save_dock_state(modesTabBar->tabText(index));
-				}
-			}
-			loaded_docks = current_docks;
-		}
-	}
+	// dock layout tracking lives in MainWindowResizeFilter, so it keeps working when this bar is hidden
 	checkOrientation();
 	QToolBar::resizeEvent(event);
 }
@@ -2604,6 +2763,10 @@ void load_obs_websocket();
 
 void obs_module_post_load()
 {
+	dock_layout_settle_timer.setInterval(300);
+	dock_layout_settle_timer.setSingleShot(true);
+	QObject::connect(&dock_layout_settle_timer, &QTimer::timeout, [] { finish_dock_layout_settle(); });
+
 	load_dock_state_timer.setInterval(100);
 	load_dock_state_timer.setSingleShot(true);
 	QObject::connect(&load_dock_state_timer, &QTimer::timeout, []() {

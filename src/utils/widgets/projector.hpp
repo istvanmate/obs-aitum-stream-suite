@@ -7,6 +7,11 @@
 bool IsAlwaysOnTop(QWidget *window);
 void SetAlwaysOnTop(QWidget *window, bool enable);
 
+/* Projectors restored from saved settings are kept hidden while the hold is
+ * active (startup / profile change), so they cannot steal focus or disturb the
+ * main window while its geometry and dock layout are being restored. */
+void SetProjectorRestoreHold(bool hold);
+
 class OBSProjector : public OBSQTDisplay {
 	Q_OBJECT
 
@@ -31,6 +36,8 @@ private:
 	QRect prevGeometry;
 	void SetMonitor(int monitor);
 
+	bool showPending = false;
+
 	QScreen *screen = nullptr;
 
 	std::function<void(OBSProjector *projector)> deleteProjector = nullptr;
@@ -48,8 +55,10 @@ private slots:
 
 public:
 	OBSProjector(obs_canvas_t *canvas_, obs_source_t *source_, int monitor,
-		     std::function<void(OBSProjector *projector)> deleteProjector_);
+		     std::function<void(OBSProjector *projector)> deleteProjector_, bool restoring = false);
 	~OBSProjector();
+
+	void ShowRestored();
 
 	int GetMonitor();
 	const char *GetSourceName();

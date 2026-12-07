@@ -3,6 +3,7 @@
 #include <QMouseEvent>
 #include <QMenu>
 #include <QScreen>
+#include <QPointer>
 #include <QWindow>
 #include "projector.hpp"
 #include <obs-module.h>
@@ -12,6 +13,24 @@
 #ifdef _WIN32
 #include <windows.h>
 #endif
+
+static bool projectorRestoreHold = true;
+static QList<QPointer<OBSProjector>> pendingProjectors;
+
+void SetProjectorRestoreHold(bool hold)
+{
+	projectorRestoreHold = hold;
+	if (hold) {
+		return;
+	}
+	auto pending = pendingProjectors;
+	pendingProjectors.clear();
+	for (auto &projector : pending) {
+		if (projector) {
+			projector->ShowRestored();
+		}
+	}
+}
 
 static inline void GetScaleAndCenterPos(int baseCX, int baseCY, int windowCX, int windowCY, int &x, int &y, float &scale)
 {
@@ -50,7 +69,7 @@ static inline void endRegion()
 }
 
 OBSProjector::OBSProjector(obs_canvas_t *canvas_, obs_source_t *source_, int monitor,
-			   std::function<void(OBSProjector *projector)> deleteProjector_)
+			   std::function<void(OBSProjector *projector)> deleteProjector_, bool restoring)
 	: OBSQTDisplay(nullptr, Qt::Window),
 	  canvas(canvas_),
 	  source(source_),
@@ -82,9 +101,15 @@ OBSProjector::OBSProjector(obs_canvas_t *canvas_, obs_source_t *source_, int mon
 	setWindowIcon(QIcon::fromTheme("obs", QIcon(":/res/images/obs.png")));
 #endif
 
+	if (restoring) {
+		// Never take focus away from the main window when reopening saved projectors
+		setAttribute(Qt::WA_ShowWithoutActivating, true);
+	}
+
+	savedMonitor = monitor;
 	if (monitor == -1)
 		resize(480, 270);
-	else
+	else if (!restoring || !projectorRestoreHold)
 		SetMonitor(monitor);
 
 	if (canvas) {
@@ -117,10 +142,34 @@ OBSProjector::OBSProjector(obs_canvas_t *canvas_, obs_source_t *source_, int mon
 
 	ready = true;
 
+	if (restoring && projectorRestoreHold) {
+		showPending = true;
+		pendingProjectors.append(QPointer<OBSProjector>(this));
+		return;
+	}
+
 	show();
 
-	// We need it here to allow keyboard input in X11 to listen to Escape
-	activateWindow();
+	if (!restoring) {
+		// We need it here to allow keyboard input in X11 to listen to Escape
+		activateWindow();
+	}
+}
+
+void OBSProjector::ShowRestored()
+{
+	if (!showPending) {
+		return;
+	}
+	showPending = false;
+	if (savedMonitor >= 0) {
+		SetMonitor(savedMonitor);
+	} else {
+		show();
+	}
+	if (isAlwaysOnTopOverridden) {
+		SetAlwaysOnTop(this, isAlwaysOnTop);
+	}
 }
 
 OBSProjector::~OBSProjector()
@@ -356,6 +405,10 @@ void OBSProjector::SetIsAlwaysOnTop(bool onTop, bool isOverridden)
 	isAlwaysOnTop = onTop;
 	isAlwaysOnTopOverridden = isOverridden;
 
+	if (showPending) {
+		// applied in ShowRestored, SetAlwaysOnTop would show the window too early
+		return;
+	}
 	SetAlwaysOnTop(this, onTop);
 }
 

@@ -316,7 +316,7 @@ CanvasCloneDock::CanvasCloneDock(obs_data_t *settings_, QWidget *parent)
 
 		auto monitor = obs_data_get_int(p, "monitor");
 		OBSProjector *projector =
-			new OBSProjector(canvas, nullptr, monitor, [this](OBSProjector *p) { DeleteProjector(p); });
+			new OBSProjector(canvas, nullptr, monitor, [this](OBSProjector *p) { DeleteProjector(p); }, true);
 
 		auto g = obs_data_get_string(p, "geometry");
 		if (g[0] != '\0' && monitor < 0) {
@@ -325,7 +325,8 @@ CanvasCloneDock::CanvasCloneDock(obs_data_t *settings_, QWidget *parent)
 
 			if (!WindowPositionValid(projector->normalGeometry())) {
 				QRect rect = QGuiApplication::primaryScreen()->geometry();
-				projector->setGeometry(QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter, size(), rect));
+				projector->setGeometry(
+					QStyle::alignedRect(Qt::LeftToRight, Qt::AlignCenter, projector->size(), rect));
 			}
 
 			if (obs_data_get_bool(p, "alwaysOnTopOverridden")) {
